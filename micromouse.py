@@ -169,70 +169,100 @@ class MazeSimulator30x30:
 # 🎯 ส่วนที่นักศึกษาต้องนำไปออกแบบ Logic (Student Workspace)
 # =====================================================================
 class StudentMouseAlgorithm:
-    def __init__(self, mode="manual"):
+    def __init__(self, mode="auto"):
         """
-        โหมดควบคุมด้วยการกดปุ่ม WASD เท่านั้น
-        (รับ parameter 'mode' ไว้เพื่อไม่ให้ Main Execution Error แต่จะบังคับใช้ WASD เสมอ)
+        AI Algorithm: Depth-First Search (DFS) with Backtracking
+        หนูจะสร้างแผนที่สมมติขึ้นมาใน Memory เพื่อจำทางที่เคยเดินและกำแพง
         """
         self.mode = mode
-        self.last_distance = None
-        self.last_action = None
-
-    def _read_key(self):
-        """
-        ฟังก์ชันอ่านค่าจากคีย์บอร์ดแบบ Real-time (ถ้า terminal รองรับ)
-        หรืออ่านจากการกด Enter (Fallback)
-        """
-        print("[⌨️ กด W/A/S/D เพื่อเดิน หรือ q เพื่อออก]", flush=True)
         
-        # สำหรับ Linux/Mac ที่รองรับ termios
-        if sys.stdin.isatty() and termios is not None and tty is not None:
-            fd = sys.stdin.fileno()
-            old_settings = termios.tcgetattr(fd)
-            try:
-                tty.setcbreak(fd)
-                while True:
-                    if select.select([sys.stdin], [], [], 0.2)[0]:
-                        ch = sys.stdin.read(1).lower()
-                        if ch in {'w', 'a', 's', 'd'}:
-                            return ch
-                        if ch in {'q', '\x03'}:
-                            raise KeyboardInterrupt
-            finally:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        # State & Memory ของ AI
+        self.x = 0  # พิกัด x สมมติ (ซ้าย-ขวา)
+        self.y = 0  # พิกัด y สมมติ (บน-ล่าง)
+        
+        self.visited = set()      # เซ็ตเก็บพิกัด (x,y) ที่เคยเดินไปแล้ว
+        self.visited.add((0, 0))  # จุดเริ่มต้น
+        
+        self.walls = set()        # เซ็ตเก็บพิกัด (x,y) ที่เป็นกำแพง
+        self.path_stack = []      # ประวัติการเดิน (เอาไว้ถอยหลังตอนเจอทางตัน)
+        
+        self.last_action = None   # จำว่าก้าวล่าสุดสั่งให้เดินไปทิศไหน
+        self.is_backtracking = False # สถานะว่าตอนนี้กำลังถอยหลังอยู่หรือไม่
 
-        # สำหรับ Windows หรือ IDE ทั่วไป (พิมพ์แล้วต้องกด Enter)
-        while True:
-            text = input("คำสั่ง (W/A/S/D): ").strip().lower()
-            if text in {'w', 'a', 's', 'd'}:
-                return text
-            if text in {'q', 'quit', 'exit'}:
-                raise KeyboardInterrupt
+        # ตัวแปรช่วยคำนวณทิศทาง (dx, dy)
+        self.dirs = {
+            'UP': (0, -1),
+            'DOWN': (0, 1),
+            'LEFT': (-1, 0),
+            'RIGHT': (1, 0)
+        }
+        
+        # ตัวแปรช่วยหาทิศตรงข้าม (ใช้ตอนเดินถอยหลัง)
+        self.reverse_dirs = {
+            'UP': 'DOWN',
+            'DOWN': 'UP',
+            'LEFT': 'RIGHT',
+            'RIGHT': 'LEFT'
+        }
 
     def control_function(self, distance_to_cheese, was_collision):
         """
-        ฟังค์ชั่นควบคุมการเคลื่อนที่ของหนู 
-        รับค่า WASD และส่งออกไปเป็นทิศทางให้ Simulator เสมอ ไม่ว่าจะเลือกโหมดใด
+        AI จะทำการตัดสินใจทีละ 1 ก้าว ตามสถานะที่ได้รับ
         """
-        self.last_distance = distance_to_cheese
-        
-        while True:
-            key = self._read_key()
+        # -------------------------------------------------------------
+        # 1. อัปเดต Memory จากผลลัพธ์ของการก้าวเดินครั้งล่าสุด
+        # -------------------------------------------------------------
+        if self.last_action is not None:
+            dx, dy = self.dirs[self.last_action]
             
-            # แปลงคีย์ WASD เป็น Action ที่ระบบ Simulator คาดหวัง
-            if key == 'w':
-                action = 'UP'
-            elif key == 's':
-                action = 'DOWN'
-            elif key == 'a':
-                action = 'LEFT'
-            elif key == 'd':
-                action = 'RIGHT'
+            if was_collision:
+                # ถ้าชนกำแพง: พิกัดเราอยู่ที่เดิม แต่เรารู้แล้วว่าตรงหน้าคือกำแพง
+                wall_x = self.x + dx
+                wall_y = self.y + dy
+                self.walls.add((wall_x, wall_y))
             else:
-                continue
+                # ถ้าเดินสำเร็จ: อัปเดตพิกัดปัจจุบัน
+                if self.is_backtracking:
+                    # ถ้ากำลังถอยหลัง แค่อัปเดตพิกัด ไม่ต้องจำลง path_stack ซ้ำ
+                    self.x += dx
+                    self.y += dy
+                else:
+                    # ถ้าเป็นการเดินสำรวจไปข้างหน้า
+                    self.x += dx
+                    self.y += dy
+                    self.visited.add((self.x, self.y))
+                    self.path_stack.append(self.last_action)
 
-            self.last_action = action
-            return action
+        # -------------------------------------------------------------
+        # 2. คิดทิศทางสำหรับการเดินก้าวถัดไป
+        # -------------------------------------------------------------
+        unvisited_neighbors = []
+        
+        # กวาดตามองรอบตัว (บน, ล่าง, ซ้าย, ขวา)
+        for action, (dx, dy) in self.dirs.items():
+            nx, ny = self.x + dx, self.y + dy
+            # ถ้าช่องนั้นไม่ใช่กำแพง และยังไม่เคยไป
+            if (nx, ny) not in self.visited and (nx, ny) not in self.walls:
+                unvisited_neighbors.append(action)
+
+        if len(unvisited_neighbors) > 0:
+            # ทางเลือกที่ 1: เจอช่องที่ยังไม่เคยไป ให้เดินไปสำรวจทันที
+            next_action = unvisited_neighbors[0]
+            self.is_backtracking = False
+        else:
+            # ทางเลือกที่ 2: เป็นทางตัน (รอบตัวมีแต่กำแพงหรือช่องที่เคยไปแล้ว) -> ต้องถอยหลัง!
+            if len(self.path_stack) > 0:
+                last_step = self.path_stack.pop() # ดึงก้าวล่าสุดที่เราเดินมา
+                next_action = self.reverse_dirs[last_step] # กลับหลังหัน
+                self.is_backtracking = True
+            else:
+                # กรณีฉุกเฉิน (หลุดวงโคจร)
+                next_action = 'UP'
+
+        # จำไว้ว่าก้าวนี้สั่งอะไรไป เพื่อใช้ประเมินในรอบหน้า
+        self.last_action = next_action 
+        
+        return next_action
 
 
 # =====================================================================
